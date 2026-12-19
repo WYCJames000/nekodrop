@@ -14,6 +14,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 
 root = pathlib.Path(sys.argv[1])
 repo = pathlib.Path(__file__).resolve().parent
@@ -26,12 +27,19 @@ if not patch.exists():
     sys.exit('winawdl radio throughput patch missing: ' + str(patch))
 env = dict(os.environ)
 env['GIT_CEILING_DIRECTORIES'] = str(root.parent.resolve())
-check = subprocess.run(['git', '-C', str(root), 'apply', '--check', str(patch)],
-                       capture_output=True, text=True, env=env)
-if check.returncode != 0:
-    sys.exit('winawdl radio throughput patch does not apply: ' + (check.stderr or check.stdout))
-done = subprocess.run(['git', '-C', str(root), 'apply', str(patch)],
-                      capture_output=True, text=True, env=env)
-if done.returncode != 0:
-    sys.exit('winawdl radio throughput patch failed: ' + (done.stderr or done.stdout))
+# A Windows checkout converts the .patch to CRLF (core.autocrlf=true) while
+# some winawdl files stay LF, so exact context matching fails.  Apply an
+# LF-normalized copy of the patch instead.
+lf_patch = patch.read_bytes().replace(b'\r\n', b'\n')
+with tempfile.TemporaryDirectory() as td:
+    lf_path = pathlib.Path(td) / patch.name
+    lf_path.write_bytes(lf_patch)
+    check = subprocess.run(['git', '-C', str(root), 'apply', '--check', str(lf_path)],
+                           capture_output=True, text=True, env=env)
+    if check.returncode != 0:
+        sys.exit('winawdl radio throughput patch does not apply: ' + (check.stderr or check.stdout))
+    done = subprocess.run(['git', '-C', str(root), 'apply', str(lf_path)],
+                          capture_output=True, text=True, env=env)
+    if done.returncode != 0:
+        sys.exit('winawdl radio throughput patch failed: ' + (done.stderr or done.stdout))
 print('winawdl radio: applied RTL8821CU throughput fixes (BA decline, DELBA renewals, 62 retries)')
